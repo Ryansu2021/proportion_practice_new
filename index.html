@@ -1,0 +1,903 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>互動式比例式計算練習</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- FontAwesome -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <!-- KaTeX CSS & JS -->
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css">
+    <script src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.js"></script>
+    <style>
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            touch-action: pan-y; /* 允許上下滑動，但在畫布上會被 preventDefault */
+        }
+        
+        .fade-in {
+            animation: fadeIn 0.4s ease-in-out;
+        }
+
+        @keyframes fadeIn {
+            from { opacity: 0; transform: translateY(10px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+
+        /* 讓輸入框移除箭頭 */
+        input[type=number]::-webkit-inner-spin-button, 
+        input[type=number]::-webkit-outer-spin-button { 
+            -webkit-appearance: none; 
+            margin: 0; 
+        }
+
+        /* 觸控白板的畫布容器 */
+        #canvas-container {
+            touch-action: none; /* 防止在白板上作畫時螢幕滑動 */
+        }
+
+        /* 分隔拖曳桿 */
+        .resizer {
+            width: 8px;
+            background-color: #cbd5e1;
+            cursor: col-resize;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            transition: background-color 0.2s;
+            z-index: 10;
+        }
+        .resizer:hover, .resizer.active {
+            background-color: #60a5fa;
+        }
+        
+        /* 隱藏區塊用的 class */
+        .d-none {
+            display: none !important;
+        }
+
+        /* 隱藏捲軸但保留捲動功能，讓畫面更乾淨 */
+        .hide-scrollbar::-webkit-scrollbar {
+            display: none;
+        }
+        .hide-scrollbar {
+            -ms-overflow-style: none;  /* IE and Edge */
+            scrollbar-width: none;  /* Firefox */
+        }
+    </style>
+</head>
+<body class="text-slate-800 antialiased h-screen flex flex-col p-2 md:p-4 overflow-hidden bg-slate-100">
+
+    <!-- 主容器：左右分割 (工作區模式) -->
+    <div class="flex-grow flex flex-row overflow-hidden bg-white rounded-xl shadow-lg border border-slate-200">
+        
+        <!-- 左半部：題目與作答區 -->
+        <div id="left-pane" class="flex-grow flex flex-col min-w-[300px] overflow-hidden transition-all duration-300 relative">
+            
+            <!-- 頂部控制列 (自由練習模式顯示) -->
+            <div id="practice-header" class="w-full flex flex-col">
+                <div class="flex justify-between items-center p-3 md:p-4 bg-white border-b border-slate-100">
+                    <h1 class="text-xl md:text-2xl font-bold text-slate-800 flex items-center gap-2">
+                        <i class="fa-solid fa-calculator text-blue-600"></i>
+                        比例式練習
+                    </h1>
+                    <div class="flex items-center gap-2 md:gap-4">
+                        <div class="text-sm font-medium bg-green-50 text-green-700 px-3 py-1 rounded-full flex items-center gap-1 border border-green-200">
+                            <i class="fa-solid fa-check"></i> <span id="score-correct">0</span>
+                        </div>
+                        <button id="btn-toggle-wb" onclick="toggleWhiteboard()" class="bg-slate-800 hover:bg-slate-700 text-white px-3 py-1.5 md:px-4 md:py-2 rounded-lg text-sm md:text-base font-medium transition-colors shadow-sm flex items-center gap-2">
+                            <i class="fa-solid fa-pen-nib"></i> <span class="hidden sm:inline">白板</span>
+                        </button>
+                    </div>
+                </div>
+
+                <div id="practice-levels" class="bg-slate-50 border-b border-slate-200 p-3 md:p-4 flex flex-wrap justify-center gap-2 shrink-0">
+                    <button onclick="setLevel('easy')" id="btn-easy" class="level-btn active px-3 py-1.5 md:px-4 md:py-2 rounded-lg font-medium text-slate-600 border border-slate-300 hover:bg-slate-100 transition-colors text-sm md:text-base">
+                        ⭐ 簡單
+                    </button>
+                    <button onclick="setLevel('medium')" id="btn-medium" class="level-btn px-3 py-1.5 md:px-4 md:py-2 rounded-lg font-medium text-slate-600 border border-slate-300 hover:bg-slate-100 transition-colors text-sm md:text-base">
+                        ⭐⭐ 中等
+                    </button>
+                    <button onclick="setLevel('hard')" id="btn-hard" class="level-btn px-3 py-1.5 md:px-4 md:py-2 rounded-lg font-medium text-slate-600 border border-slate-300 hover:bg-slate-100 transition-colors text-sm md:text-base">
+                        ⭐⭐⭐ 困難
+                    </button>
+                    <div class="w-full h-0 md:w-0"></div> <!-- 換行用 -->
+                    <button onclick="startExamSetup()" class="px-3 py-1.5 md:px-4 md:py-2 rounded-lg font-bold text-white bg-purple-600 border border-purple-700 hover:bg-purple-700 transition-colors text-sm md:text-base ml-0 md:ml-4 flex items-center gap-2 shadow-sm">
+                        <i class="fa-solid fa-flag-checkered"></i> 挑戰測驗
+                    </button>
+                </div>
+            </div>
+
+            <!-- 頂部控制列 (測驗模式顯示，預設隱藏) -->
+            <div id="exam-header" class="w-full hidden flex-col d-none">
+                <div class="flex justify-between items-center p-3 md:p-4 bg-white border-b border-slate-200">
+                    <h1 id="exam-title" class="text-lg md:text-xl font-bold text-slate-800 flex items-center gap-2">
+                        <i class="fa-solid fa-calculator text-blue-600"></i> 挑戰測驗
+                    </h1>
+                    <div class="flex items-center gap-2">
+                        <div id="exam-progress" class="text-sm font-bold bg-purple-50 text-purple-700 px-3 py-1 rounded-full border border-purple-200 flex items-center gap-2">
+                            <i class="fa-solid fa-flag"></i> 第 1 / 10 題
+                        </div>
+                        <button onclick="confirmAbortExam()" class="bg-red-50 text-red-600 hover:bg-red-100 border border-red-200 px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ml-2 flex items-center gap-1">
+                            <i class="fa-solid fa-arrow-right-from-bracket"></i> <span class="hidden sm:inline">放棄測驗</span>
+                        </button>
+                        <button id="btn-toggle-wb-exam" onclick="toggleWhiteboard()" class="bg-slate-800 hover:bg-slate-700 text-white px-3 py-1 rounded-lg text-sm font-medium transition-colors shadow-sm ml-2 flex items-center gap-1">
+                            <i class="fa-solid fa-pen-nib"></i> <span class="hidden sm:inline">白板</span>
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 測驗設定畫面 (預設隱藏) -->
+            <div id="exam-setup-view" class="hidden flex-grow flex-col justify-center items-center p-6 bg-slate-50 d-none">
+                <h2 class="text-2xl font-bold text-slate-800 mb-2">準備開始測驗</h2>
+                <p class="text-slate-500 mb-8">測驗包含 10 題，完成後會提供結果與建議。</p>
+                
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-4 w-full max-w-lg mb-8">
+                    <button onclick="startExam('easy')" class="p-4 bg-white border-2 border-slate-200 rounded-xl hover:border-blue-500 hover:shadow-md transition-all text-left">
+                        <div class="font-bold text-lg mb-1">⭐ 簡單測驗</div>
+                        <div class="text-sm text-slate-500">一元一次比例式，無括號</div>
+                    </button>
+                    <button onclick="startExam('medium')" class="p-4 bg-white border-2 border-slate-200 rounded-xl hover:border-blue-500 hover:shadow-md transition-all text-left">
+                        <div class="font-bold text-lg mb-1">⭐⭐ 中等測驗</div>
+                        <div class="text-sm text-slate-500">單邊包含括號的比例式</div>
+                    </button>
+                    <button onclick="startExam('hard')" class="p-4 bg-white border-2 border-slate-200 rounded-xl hover:border-blue-500 hover:shadow-md transition-all text-left">
+                        <div class="font-bold text-lg mb-1">⭐⭐⭐ 困難測驗</div>
+                        <div class="text-sm text-slate-500">雙邊皆含未知數與括號</div>
+                    </button>
+                    <button onclick="startExam('mixed')" class="p-4 bg-gradient-to-br from-purple-50 to-blue-50 border-2 border-purple-300 rounded-xl hover:border-purple-600 hover:shadow-md transition-all text-left">
+                        <div class="font-bold text-lg mb-1 text-purple-700">🎲 綜合隨機</div>
+                        <div class="text-sm text-slate-600">混合三種難度，全面挑戰</div>
+                    </button>
+                </div>
+                <button onclick="cancelExamSetup()" class="text-slate-500 hover:text-slate-700 font-medium underline">
+                    取消並回到練習模式
+                </button>
+            </div>
+
+            <!-- 測驗結果畫面 (預設隱藏) -->
+            <div id="exam-result-view" class="hidden flex-grow flex-col justify-center items-center p-6 bg-slate-50 d-none">
+                <div class="bg-white p-8 rounded-2xl shadow-sm border border-slate-200 w-full max-w-md text-center">
+                    <div class="w-20 h-20 bg-purple-100 text-purple-600 rounded-full flex items-center justify-center text-4xl mx-auto mb-4">
+                        <i class="fa-solid fa-trophy"></i>
+                    </div>
+                    <h2 class="text-2xl font-bold text-slate-800 mb-2">測驗完成！</h2>
+                    <div class="text-5xl font-black text-blue-600 mb-6" id="exam-final-score">80<span class="text-2xl text-slate-400 font-medium">分</span></div>
+                    
+                    <div class="bg-slate-50 rounded-xl p-4 mb-6 text-left">
+                        <h3 class="font-bold text-slate-700 mb-2 border-b pb-2">錯題分析與建議</h3>
+                        <ul id="exam-advice-list" class="text-sm text-slate-600 space-y-2">
+                            <!-- 建議內容由 JS 產生 -->
+                        </ul>
+                    </div>
+                    
+                    <button onclick="backToPractice()" class="w-full py-3 bg-blue-600 text-white rounded-xl font-bold hover:bg-blue-700 transition-colors shadow-md">
+                        回到自由練習
+                    </button>
+                </div>
+            </div>
+
+            <!-- 主作答區 -->
+            <div id="main-quiz-view" class="flex-grow flex flex-col justify-center items-center overflow-y-auto hide-scrollbar min-h-0 relative">
+                
+                <div class="p-6 md:p-10 w-full max-w-2xl flex flex-col items-center">
+                    <h2 id="q-hint-text" class="text-slate-500 font-medium mb-6 text-sm uppercase tracking-wider text-center">求解方程式中的 <span class="text-blue-600 font-bold italic">x</span></h2>
+                    
+                    <!-- KaTeX 數學式渲染區 (移除 flex/justify-center 避免左側切字) -->
+                    <div id="question-display" class="text-3xl md:text-5xl lg:text-6xl mb-12 min-h-[100px] fade-in w-full overflow-x-auto hide-scrollbar pb-4 transition-all duration-300 ease-in-out text-center">
+                        <!-- 算式將透過 JS 渲染於此 -->
+                    </div>
+
+                    <!-- 答案輸入區 -->
+                    <div class="w-full max-w-sm mx-auto">
+                        <div class="relative flex items-center mb-6">
+                            <div class="absolute left-0 inset-y-0 flex flex-col justify-center items-center px-4 bg-slate-100 border border-slate-300 rounded-l-xl text-slate-500 font-bold italic">
+                                <span>x</span>
+                                <span class="text-xs leading-none">=</span>
+                            </div>
+                            <input type="number" id="answer-input" class="w-full pl-16 pr-4 py-4 md:py-5 text-xl md:text-2xl font-bold text-slate-800 bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-4 focus:ring-blue-100 focus:border-blue-500 transition-all shadow-sm" placeholder="?">
+                        </div>
+                        
+                        <button onclick="checkAnswer()" id="btn-submit" class="w-full py-3 md:py-4 bg-blue-600 text-white font-bold rounded-xl shadow-md hover:bg-blue-700 active:transform active:scale-95 transition-all text-lg flex justify-center items-center gap-2">
+                            送出答案 <span class="text-sm font-normal opacity-80">(Enter)</span>
+                        </button>
+                        <button onclick="nextQuestion()" id="btn-next" class="hidden w-full py-3 md:py-4 bg-slate-800 text-white font-bold rounded-xl shadow-md hover:bg-slate-900 active:transform active:scale-95 transition-all text-lg justify-center items-center gap-2 mt-2">
+                            下一題 <i class="fa-solid fa-arrow-right"></i>
+                        </button>
+                    </div>
+
+                    <!-- 提示訊息 -->
+                    <div id="feedback" class="mt-6 text-lg font-bold text-center h-8 transition-all duration-300 opacity-0"></div>
+                </div>
+            </div>
+        </div>
+
+        <!-- 拖曳分隔桿 (預設隱藏) -->
+        <div id="resizer" class="resizer hidden flex-col gap-1 d-none">
+            <div class="w-1 h-1 bg-slate-400 rounded-full"></div>
+            <div class="w-1 h-1 bg-slate-400 rounded-full"></div>
+            <div class="w-1 h-1 bg-slate-400 rounded-full"></div>
+        </div>
+
+        <!-- 右半部：計算白板 (預設隱藏) -->
+        <div id="right-pane" class="hidden flex-col w-full md:w-1/2 border-l border-slate-200 bg-[#1e293b] d-none transition-all duration-300">
+            <!-- 白板工具列 -->
+            <div class="bg-white px-3 py-2 md:px-4 md:py-3 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 shadow-sm shrink-0">
+                <div class="flex items-center gap-2">
+                    <button onclick="setColor('#ffffff')" class="w-6 h-6 md:w-8 md:h-8 rounded-full bg-white border-2 border-slate-300 shadow-sm focus:outline-none focus:ring-2 focus:ring-offset-1 focus:ring-blue-500"></button>
+                    <button onclick="setColor('#fde047')" class="w-6 h-6 md:w-8 md:h-8 rounded-full bg-yellow-300 border-2 border-slate-300 shadow-sm focus:outline-none focus:ring-2 focus:ring-offset-1 focus:ring-blue-500"></button>
+                    <button onclick="setColor('#60a5fa')" class="w-6 h-6 md:w-8 md:h-8 rounded-full bg-blue-400 border-2 border-slate-300 shadow-sm focus:outline-none focus:ring-2 focus:ring-offset-1 focus:ring-blue-500"></button>
+                    <button onclick="setColor('#f87171')" class="w-6 h-6 md:w-8 md:h-8 rounded-full bg-red-400 border-2 border-slate-300 shadow-sm focus:outline-none focus:ring-2 focus:ring-offset-1 focus:ring-blue-500"></button>
+                </div>
+                <div class="w-px h-6 bg-slate-300 mx-1 md:mx-2 hidden sm:block"></div>
+                <div class="flex items-center gap-1.5 md:gap-2">
+                    <i class="fa-solid fa-eraser text-slate-500 text-sm md:text-base"></i>
+                    <button onclick="setEraser()" id="btn-eraser" class="px-2 py-1 bg-white border border-slate-300 rounded hover:bg-slate-50 text-xs md:text-sm font-medium transition-colors">橡皮擦</button>
+                </div>
+                <div class="flex items-center gap-1.5 md:gap-2">
+                    <i class="fa-solid fa-pen text-slate-500 text-sm md:text-base"></i>
+                    <!-- 將最大值調整為 100 -->
+                    <input type="range" id="brush-size" min="1" max="100" value="3" class="w-16 md:w-20 accent-blue-600">
+                </div>
+                <div class="flex-grow"></div>
+                <button onclick="clearWhiteboard()" class="p-1.5 md:px-3 md:py-1.5 bg-red-50 text-red-600 border border-red-200 rounded-lg hover:bg-red-100 text-xs md:text-sm font-bold flex items-center gap-1 md:gap-2 transition-colors">
+                    <i class="fa-solid fa-trash-can"></i> <span class="hidden sm:inline">清除全部</span>
+                </button>
+            </div>
+            <!-- 白板繪圖區 -->
+            <div id="canvas-container" class="flex-grow relative overflow-hidden cursor-crosshair">
+                <canvas id="whiteboard" class="absolute top-0 left-0 w-full h-full"></canvas>
+            </div>
+        </div>
+    </div>
+
+    <!-- 自訂：放棄測驗確認彈窗 (Modal) -->
+    <div id="abort-modal" class="fixed inset-0 bg-slate-900/50 hidden flex items-center justify-center z-50 transition-opacity opacity-0">
+        <div class="bg-white rounded-2xl shadow-xl w-full max-w-sm p-6 transform scale-95 transition-transform duration-200" id="abort-modal-content">
+            <h3 class="text-xl font-bold text-slate-800 mb-2 flex items-center gap-2">
+                <i class="fa-solid fa-triangle-exclamation text-amber-500"></i> 確認放棄測驗？
+            </h3>
+            <p class="text-slate-600 mb-6">目前的測驗進度將會遺失，並回到自由練習模式。</p>
+            <div class="flex gap-3 justify-end">
+                <button onclick="closeAbortModal()" class="px-4 py-2 rounded-lg font-medium text-slate-600 bg-slate-100 hover:bg-slate-200 transition-colors">取消</button>
+                <button onclick="executeAbortExam()" class="px-4 py-2 rounded-lg font-bold text-white bg-red-500 hover:bg-red-600 transition-colors">確定放棄</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // --- 變數與狀態管理 ---
+        let currentLevel = 'easy'; 
+        let currentAnswer = 0;
+        let scoreCorrect = 0;
+        
+        // 測驗模式狀態
+        let appMode = 'practice'; // 'practice', 'exam'
+        let examConfig = { type: 'easy', currentQuestion: 0, totalQuestions: 10, stats: { easy: {total:0, wrong:0}, medium: {total:0, wrong:0}, hard: {total:0, wrong:0} } };
+
+        const questionDisplay = document.getElementById('question-display');
+        const answerInput = document.getElementById('answer-input');
+        const feedback = document.getElementById('feedback');
+        const btnSubmit = document.getElementById('btn-submit');
+        const btnNext = document.getElementById('btn-next');
+        const rightPane = document.getElementById('right-pane');
+        const leftPane = document.getElementById('left-pane');
+        const resizer = document.getElementById('resizer');
+        const btnToggleWb = document.getElementById('btn-toggle-wb');
+        const btnToggleWbExam = document.getElementById('btn-toggle-wb-exam');
+
+        // --- 初始化 ---
+        generateQuestion(currentLevel);
+        
+        answerInput.addEventListener('keypress', function (e) {
+            if (e.key === 'Enter') {
+                if (!btnSubmit.classList.contains('hidden')) {
+                    checkAnswer();
+                } else if (!btnNext.classList.contains('hidden')) {
+                    nextQuestion();
+                }
+            }
+        });
+
+        // --- 白板與拖曳大小調整邏輯 ---
+        const canvasContainer = document.getElementById('canvas-container');
+        const canvas = document.getElementById('whiteboard');
+        const ctx = canvas.getContext('2d');
+        
+        let isDrawing = false;
+        let brushColor = '#ffffff'; 
+        let currentLineWidth = 3;
+        let penSize = 3;       // 獨立紀錄畫筆粗細
+        let eraserSize = 40;   // 獨立紀錄橡皮擦粗細 (預設較大方便擦拭)
+        let isEraser = false;
+        let isWhiteboardOpen = false;
+
+        function toggleWhiteboard() {
+            isWhiteboardOpen = !isWhiteboardOpen;
+            
+            if (isWhiteboardOpen) {
+                // 修正：同時移除 hidden 與 d-none
+                rightPane.classList.remove('hidden', 'd-none');
+                rightPane.classList.add('flex');
+                
+                if(window.innerWidth >= 768) {
+                    resizer.classList.remove('hidden', 'd-none');
+                    resizer.classList.add('flex');
+                }
+
+                btnToggleWb.classList.replace('bg-slate-800', 'bg-blue-600');
+                btnToggleWb.classList.replace('hover:bg-slate-700', 'hover:bg-blue-700');
+                btnToggleWb.innerHTML = '<i class="fa-solid fa-xmark"></i> <span class="hidden sm:inline">關閉白板</span>';
+                
+                btnToggleWbExam.classList.replace('bg-slate-800', 'bg-blue-600');
+                btnToggleWbExam.classList.replace('hover:bg-slate-700', 'hover:bg-blue-700');
+                btnToggleWbExam.innerHTML = '<i class="fa-solid fa-xmark"></i> <span class="hidden sm:inline">關閉白板</span>';
+
+                // --- 縮小題目字體，避免出現橫向捲軸 (縮得更小) ---
+                questionDisplay.classList.remove('text-3xl', 'md:text-5xl', 'lg:text-6xl', 'text-2xl', 'md:text-3xl', 'lg:text-4xl');
+                questionDisplay.classList.add('text-xl', 'md:text-2xl', 'lg:text-3xl');
+                
+                setTimeout(resizeCanvasWithMemory, 50); 
+            } else {
+                // 修正：同時加上 hidden 與 d-none
+                rightPane.classList.add('hidden', 'd-none');
+                rightPane.classList.remove('flex');
+                resizer.classList.add('hidden', 'd-none');
+                resizer.classList.remove('flex');
+
+                btnToggleWb.classList.replace('bg-blue-600', 'bg-slate-800');
+                btnToggleWb.classList.replace('hover:bg-blue-700', 'hover:bg-slate-700');
+                btnToggleWb.innerHTML = '<i class="fa-solid fa-pen-nib"></i> <span class="hidden sm:inline">白板</span>';
+                
+                btnToggleWbExam.classList.replace('bg-blue-600', 'bg-slate-800');
+                btnToggleWbExam.classList.replace('hover:bg-blue-700', 'hover:bg-slate-700');
+                btnToggleWbExam.innerHTML = '<i class="fa-solid fa-pen-nib"></i> <span class="hidden sm:inline">白板</span>';
+
+                // --- 恢復原來的題目字體大小 ---
+                questionDisplay.classList.remove('text-xl', 'md:text-2xl', 'lg:text-3xl', 'text-2xl', 'md:text-3xl', 'lg:text-4xl');
+                questionDisplay.classList.add('text-3xl', 'md:text-5xl', 'lg:text-6xl');
+            }
+        }
+
+        // 保留筆跡的 Canvas 重置大小
+        function resizeCanvasWithMemory() {
+            if (!isWhiteboardOpen) return;
+            const tempCanvas = document.createElement('canvas');
+            const tempCtx = tempCanvas.getContext('2d');
+            tempCanvas.width = canvas.width;
+            tempCanvas.height = canvas.height;
+            if(canvas.width > 0 && canvas.height > 0){
+                tempCtx.drawImage(canvas, 0, 0);
+            }
+
+            const rect = canvasContainer.getBoundingClientRect();
+            canvas.width = rect.width;
+            canvas.height = rect.height;
+
+            ctx.drawImage(tempCanvas, 0, 0);
+            ctx.lineCap = 'round';
+            ctx.lineJoin = 'round';
+            ctx.lineWidth = currentLineWidth;
+            if(isEraser){
+                ctx.globalCompositeOperation = 'destination-out';
+            } else {
+                ctx.globalCompositeOperation = 'source-over';
+                ctx.strokeStyle = brushColor;
+            }
+        }
+
+        window.addEventListener('resize', () => {
+            if(isWhiteboardOpen) resizeCanvasWithMemory();
+        });
+
+        // 拖曳調整寬度邏輯
+        let isResizing = false;
+        resizer.addEventListener('mousedown', (e) => {
+            isResizing = true;
+            resizer.classList.add('active');
+            document.body.style.cursor = 'col-resize';
+            document.body.style.userSelect = 'none'; // 防止拖曳時選取文字
+        });
+
+        document.addEventListener('mousemove', (e) => {
+            if (!isResizing) return;
+            const containerWidth = document.body.clientWidth;
+            // 限制左側最小 300px，右側最小 200px
+            let newLeftWidth = Math.max(300, Math.min(e.clientX, containerWidth - 200));
+            leftPane.style.width = `${newLeftWidth}px`;
+            leftPane.style.flexGrow = '0';
+        });
+
+        document.addEventListener('mouseup', () => {
+            if (isResizing) {
+                isResizing = false;
+                resizer.classList.remove('active');
+                document.body.style.cursor = 'default';
+                document.body.style.userSelect = 'auto';
+                resizeCanvasWithMemory(); 
+            }
+        });
+
+        // 畫筆工具設定
+        function setColor(color) {
+            isEraser = false;
+            brushColor = color;
+            document.getElementById('btn-eraser').classList.remove('bg-blue-100', 'border-blue-400');
+            ctx.globalCompositeOperation = 'source-over';
+            ctx.strokeStyle = brushColor;
+            
+            // 切換回畫筆時，自動恢復畫筆專用的粗細
+            currentLineWidth = penSize;
+            document.getElementById('brush-size').value = penSize;
+            ctx.lineWidth = currentLineWidth;
+        }
+
+        function setEraser() {
+            isEraser = true;
+            document.getElementById('btn-eraser').classList.add('bg-blue-100', 'border-blue-400');
+            ctx.globalCompositeOperation = 'destination-out';
+            ctx.strokeStyle = 'rgba(0,0,0,1)'; 
+            
+            // 切換到橡皮擦時，自動使用較大的橡皮擦尺寸
+            currentLineWidth = eraserSize;
+            document.getElementById('brush-size').value = eraserSize;
+            ctx.lineWidth = currentLineWidth;
+        }
+
+        document.getElementById('brush-size').addEventListener('input', (e) => {
+            currentLineWidth = e.target.value;
+            ctx.lineWidth = currentLineWidth;
+            
+            // 獨立記錄大小
+            if (isEraser) {
+                eraserSize = currentLineWidth;
+            } else {
+                penSize = currentLineWidth;
+            }
+        });
+
+        function clearWhiteboard() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+        }
+
+        // 白板滑鼠事件
+        function startPosition(e) {
+            isDrawing = true;
+            draw(e);
+        }
+
+        function endPosition() {
+            isDrawing = false;
+            ctx.beginPath();
+        }
+
+        function draw(e) {
+            if (!isDrawing) return;
+            
+            let clientX, clientY;
+            if (e.type.includes('mouse')) {
+                clientX = e.clientX;
+                clientY = e.clientY;
+            } else {
+                e.preventDefault(); 
+                clientX = e.touches[0].clientX;
+                clientY = e.touches[0].clientY;
+            }
+
+            const rect = canvas.getBoundingClientRect();
+            const x = clientX - rect.left;
+            const y = clientY - rect.top;
+
+            ctx.lineWidth = currentLineWidth;
+            ctx.lineCap = 'round';
+            ctx.lineJoin = 'round';
+
+            ctx.lineTo(x, y);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.moveTo(x, y);
+        }
+
+        canvas.addEventListener('mousedown', startPosition);
+        canvas.addEventListener('mouseup', endPosition);
+        canvas.addEventListener('mousemove', draw);
+        canvas.addEventListener('mouseleave', endPosition);
+        
+        canvas.addEventListener('touchstart', startPosition, { passive: false });
+        canvas.addEventListener('touchend', endPosition);
+        canvas.addEventListener('touchmove', draw, { passive: false });
+
+        // --- 數學輔助函數 ---
+        function getGcd(a, b) {
+            a = Math.abs(a);
+            b = Math.abs(b);
+            while (b !== 0) {
+                let temp = b;
+                b = a % b;
+                a = temp;
+            }
+            return a;
+        }
+
+        function randomInt(min, max) {
+            return Math.floor(Math.random() * (max - min + 1)) + min;
+        }
+
+        // --- LaTeX 渲染器 ---
+        function renderLatex(formulaStr) {
+            // 利用 Regex 替換等號和冒號，加上顏色
+            // KaTeX 中 \textcolor{color}{text}
+            let coloredFormula = formulaStr
+                .replace(/=/g, '\\textcolor{#ef4444}{=}')   // 紅色等號
+                .replace(/:/g, '\\textcolor{#3b82f6}{:}');  // 藍色冒號
+            
+            katex.render(coloredFormula, questionDisplay, {
+                throwOnError: false,
+                displayMode: true
+            });
+        }
+
+        // --- 出題邏輯 ---
+        function setLevel(level) {
+            if(appMode !== 'practice') return; // 測驗中不可切換
+            currentLevel = level;
+            
+            document.querySelectorAll('.level-btn').forEach(btn => {
+                btn.classList.remove('bg-blue-50', 'border-blue-400', 'text-blue-700', 'active');
+                btn.classList.add('text-slate-600', 'border-slate-300');
+            });
+            
+            const activeBtn = document.getElementById(`btn-${level}`);
+            activeBtn.classList.add('bg-blue-50', 'border-blue-400', 'text-blue-700', 'active');
+            activeBtn.classList.remove('text-slate-600', 'border-slate-300');
+            
+            generateQuestion(level);
+        }
+
+        function generateQuestion(level) {
+            let formula = '';
+            
+            // 加入動畫
+            questionDisplay.classList.remove('fade-in');
+            void questionDisplay.offsetWidth; // 觸發 reflow
+            questionDisplay.classList.add('fade-in');
+            
+            answerInput.value = '';
+            feedback.style.opacity = '0';
+            answerInput.classList.remove('border-green-500', 'ring-green-100', 'border-red-500', 'ring-red-100', 'border-slate-400', 'bg-slate-50');
+            answerInput.classList.add('border-slate-300');
+            answerInput.disabled = false;
+            
+            btnSubmit.classList.remove('hidden');
+            btnNext.classList.add('hidden');
+
+            if (level === 'easy') {
+                // 易：a : b = c : d，其中一個是 x
+                let p, q;
+                do {
+                    p = randomInt(1, 9);
+                    q = randomInt(1, 9);
+                } while (p === q || getGcd(p, q) !== 1);
+
+                let k = randomInt(2, 6);
+                let m = randomInt(2, 6);
+                if (k === m) m++; 
+
+                let vals = [p * k, q * k, p * m, q * m];
+                let xIndex = randomInt(0, 3);
+                
+                currentAnswer = vals[xIndex];
+                
+                let displayVals = [...vals];
+                displayVals[xIndex] = 'x';
+                
+                formula = `${displayVals[0]} : ${displayVals[1]} = ${displayVals[2]} : ${displayVals[3]}`;
+                
+            } else if (level === 'medium') {
+                // 中：含有一個括號 (x ± a)
+                let p, q;
+                do {
+                    p = randomInt(1, 6);
+                    q = randomInt(1, 6);
+                } while (p === q || getGcd(p, q) !== 1);
+
+                let k = randomInt(2, 5);
+                let m = randomInt(2, 5);
+                if (k === m) m++;
+
+                let vals = [p * k, q * k, p * m, q * m];
+                
+                // 隨機決定括號在哪個位置 (0~3)
+                let xIndex = randomInt(0, 3);
+                let targetValue = vals[xIndex];
+                
+                currentAnswer = randomInt(1, 15);
+                if (Math.random() > 0.5) currentAnswer *= -1; // 有機會是負數解答
+                
+                let offset = targetValue - currentAnswer;
+                // 確保括號內一定有數字 (避免產生 x+0)
+                if (offset === 0) {
+                    offset = 2;
+                    currentAnswer = targetValue - 2;
+                }
+                
+                let sign = offset >= 0 ? '+' : '-';
+                let offsetStr = Math.abs(offset);
+                let bracketStr = `(x ${sign} ${offsetStr})`;
+                
+                let displayVals = [...vals];
+                displayVals[xIndex] = bracketStr;
+                
+                formula = `${displayVals[0]} : ${displayVals[1]} = ${displayVals[2]} : ${displayVals[3]}`;
+
+            } else if (level === 'hard') {
+                // 難：兩邊都有括號
+                // 利用生成特定模式確保只產生一元一次方程式
+                currentAnswer = randomInt(-5, 12);
+                if (currentAnswer === 0) currentAnswer = 2; // 避免 0 太無聊
+                
+                let p, q;
+                do {
+                    p = randomInt(1, 5);
+                    q = randomInt(1, 5);
+                } while (p === q || getGcd(p, q) !== 1);
+
+                let k = randomInt(2, 5);
+                let m = randomInt(2, 5);
+                if (k === m) m++;
+
+                let A = p * k, B = q * k;
+                let C = p * m, D = q * m;
+
+                let pattern = randomInt(0, 3);
+                let a, b, c, d;
+
+                if (pattern === 0) {
+                    // (x+a) : (x+b) = C : D
+                    a = A - currentAnswer;
+                    b = B - currentAnswer;
+                    let strA = a >= 0 ? `+ ${a}` : `- ${Math.abs(a)}`;
+                    let strB = b >= 0 ? `+ ${b}` : `- ${Math.abs(b)}`;
+                    formula = `(x ${strA}) : (x ${strB}) = ${C} : ${D}`;
+                } else if (pattern === 1) {
+                    // A : B = (x+c) : (x+d)
+                    c = C - currentAnswer;
+                    d = D - currentAnswer;
+                    let strC = c >= 0 ? `+ ${c}` : `- ${Math.abs(c)}`;
+                    let strD = d >= 0 ? `+ ${d}` : `- ${Math.abs(d)}`;
+                    formula = `${A} : ${B} = (x ${strC}) : (x ${strD})`;
+                } else if (pattern === 2) {
+                    // (x+a) : B = (x+c) : D
+                    a = A - currentAnswer;
+                    c = C - currentAnswer;
+                    let strA = a >= 0 ? `+ ${a}` : `- ${Math.abs(a)}`;
+                    let strC = c >= 0 ? `+ ${c}` : `- ${Math.abs(c)}`;
+                    formula = `(x ${strA}) : ${B} = (x ${strC}) : ${D}`;
+                } else {
+                    // A : (x+b) = C : (x+d)
+                    b = B - currentAnswer;
+                    d = D - currentAnswer;
+                    let strB = b >= 0 ? `+ ${b}` : `- ${Math.abs(b)}`;
+                    let strD = d >= 0 ? `+ ${d}` : `- ${Math.abs(d)}`;
+                    formula = `${A} : (x ${strB}) = ${C} : (x ${strD})`;
+                }
+            }
+
+            renderLatex(formula);
+            setTimeout(() => answerInput.focus(), 100);
+        }
+
+        // --- 檢查答案邏輯 ---
+        function checkAnswer() {
+            let userAnsStr = answerInput.value.trim();
+            if (userAnsStr === '') {
+                // 空白不處理
+                return;
+            }
+            
+            let userAnswer = parseInt(userAnsStr);
+            let isCorrect = (userAnswer === currentAnswer);
+
+            if (appMode === 'practice') {
+                // === 自由練習模式：給予明確對錯提示 ===
+                answerInput.disabled = true;
+                btnSubmit.classList.add('hidden');
+                btnNext.classList.remove('hidden');
+
+                if (isCorrect) {
+                    feedback.innerHTML = '<span class="text-green-600"><i class="fa-solid fa-circle-check"></i> 答對了！非常棒！</span>';
+                    feedback.style.opacity = '1';
+                    answerInput.classList.remove('border-slate-300', 'focus:ring-blue-100', 'focus:border-blue-500');
+                    answerInput.classList.add('border-green-500', 'ring-4', 'ring-green-100', 'bg-green-50');
+                    scoreCorrect++;
+                    document.getElementById('score-correct').innerText = scoreCorrect;
+                } else {
+                    feedback.innerHTML = `<span class="text-red-600"><i class="fa-solid fa-circle-xmark"></i> 答錯了喔！正確答案是 ${currentAnswer}</span>`;
+                    feedback.style.opacity = '1';
+                    answerInput.classList.remove('border-slate-300', 'focus:ring-blue-100', 'focus:border-blue-500');
+                    answerInput.classList.add('border-red-500', 'ring-4', 'ring-red-100', 'bg-red-50');
+                }
+                
+                // 答錯閃爍動畫
+                if(!isCorrect) {
+                    questionDisplay.classList.add('animate-pulse');
+                    setTimeout(() => questionDisplay.classList.remove('animate-pulse'), 1000);
+                }
+                
+            } else if (appMode === 'exam') {
+                // === 測驗模式：中性提示並自動進入下一題 ===
+                answerInput.disabled = true;
+                btnSubmit.classList.add('hidden');
+                
+                // 記錄數據
+                examConfig.stats[currentLevel].total++;
+                if (!isCorrect) {
+                    examConfig.stats[currentLevel].wrong++;
+                }
+                
+                // 顯示中性回饋
+                feedback.innerHTML = '<span class="text-slate-500"><i class="fa-solid fa-check"></i> 答案已紀錄</span>';
+                feedback.style.opacity = '1';
+                answerInput.classList.remove('border-slate-300', 'focus:ring-blue-100', 'focus:border-blue-500');
+                answerInput.classList.add('border-slate-400', 'bg-slate-50', 'ring-4', 'ring-slate-100');
+
+                // 稍微延遲後自動跳下一題 (不要給學生太大壓力)
+                setTimeout(() => {
+                    nextQuestion();
+                }, 600);
+            }
+        }
+
+        function nextQuestion() {
+            if (appMode === 'practice') {
+                generateQuestion(currentLevel);
+            } else if (appMode === 'exam') {
+                examConfig.currentQuestion++;
+                if (examConfig.currentQuestion > examConfig.totalQuestions) {
+                    showExamResult();
+                } else {
+                    updateExamProgress();
+                    // 若是綜合模式，隨機挑選難度
+                    if (examConfig.type === 'mixed') {
+                        const levels = ['easy', 'medium', 'hard'];
+                        currentLevel = levels[Math.floor(Math.random() * levels.length)];
+                    }
+                    generateQuestion(currentLevel);
+                }
+            }
+        }
+
+        // --- 測驗模式邏輯 ---
+        function startExamSetup() {
+            document.getElementById('practice-header').classList.add('hidden', 'd-none');
+            document.getElementById('main-quiz-view').classList.add('hidden', 'd-none');
+            document.getElementById('exam-setup-view').classList.remove('hidden', 'd-none');
+            document.getElementById('exam-setup-view').classList.add('flex');
+            
+            // 關閉白板並重置版面
+            if (isWhiteboardOpen) toggleWhiteboard();
+        }
+
+        function cancelExamSetup() {
+            document.getElementById('exam-setup-view').classList.add('hidden', 'd-none');
+            document.getElementById('exam-setup-view').classList.remove('flex');
+            document.getElementById('practice-header').classList.remove('hidden', 'd-none');
+            document.getElementById('main-quiz-view').classList.remove('hidden', 'd-none');
+        }
+
+        function startExam(type) {
+            appMode = 'exam';
+            examConfig.type = type;
+            examConfig.currentQuestion = 1;
+            examConfig.stats = { easy: {total:0, wrong:0}, medium: {total:0, wrong:0}, hard: {total:0, wrong:0} };
+            
+            if (type !== 'mixed') {
+                currentLevel = type;
+            } else {
+                currentLevel = 'easy'; // 初始先給easy，之後會隨機
+            }
+
+            // UI 切換
+            document.getElementById('exam-setup-view').classList.add('hidden', 'd-none');
+            document.getElementById('exam-setup-view').classList.remove('flex');
+            document.getElementById('exam-header').classList.remove('hidden', 'd-none');
+            document.getElementById('exam-header').classList.add('flex');
+            document.getElementById('main-quiz-view').classList.remove('hidden', 'd-none');
+            
+            // 設定標題
+            const titleMap = {'easy': '⭐ 簡單', 'medium': '⭐⭐ 中等', 'hard': '⭐⭐⭐ 困難', 'mixed': '🎲 綜合隨機'};
+            document.getElementById('exam-title').innerHTML = `<i class="fa-solid fa-calculator text-blue-600"></i> 挑戰測驗 (${titleMap[type]})`;
+            
+            updateExamProgress();
+            generateQuestion(currentLevel);
+        }
+
+        function updateExamProgress() {
+            document.getElementById('exam-progress').innerHTML = `<i class="fa-solid fa-flag"></i> 第 ${examConfig.currentQuestion} / ${examConfig.totalQuestions} 題`;
+        }
+
+        // 呼叫自訂的放棄確認彈窗
+        function confirmAbortExam() {
+            const modal = document.getElementById('abort-modal');
+            const content = document.getElementById('abort-modal-content');
+            modal.classList.remove('hidden');
+            // 小延遲以觸發 CSS 動畫
+            setTimeout(() => {
+                modal.classList.remove('opacity-0');
+                content.classList.remove('scale-95');
+            }, 10);
+        }
+
+        // 關閉自訂彈窗
+        function closeAbortModal() {
+            const modal = document.getElementById('abort-modal');
+            const content = document.getElementById('abort-modal-content');
+            modal.classList.add('opacity-0');
+            content.classList.add('scale-95');
+            setTimeout(() => {
+                modal.classList.add('hidden');
+            }, 200); // 對應 transition 期間
+        }
+
+        // 確定放棄測驗
+        function executeAbortExam() {
+            closeAbortModal();
+            backToPractice();
+        }
+
+        function showExamResult() {
+            document.getElementById('exam-header').classList.add('hidden', 'd-none');
+            document.getElementById('exam-header').classList.remove('flex');
+            document.getElementById('main-quiz-view').classList.add('hidden', 'd-none');
+            
+            const resultView = document.getElementById('exam-result-view');
+            resultView.classList.remove('hidden', 'd-none');
+            resultView.classList.add('flex');
+            
+            if (isWhiteboardOpen) toggleWhiteboard();
+
+            // 計算分數與建議
+            let totalQuestions = examConfig.totalQuestions;
+            let totalWrong = examConfig.stats.easy.wrong + examConfig.stats.medium.wrong + examConfig.stats.hard.wrong;
+            let finalScore = Math.round(((totalQuestions - totalWrong) / totalQuestions) * 100);
+            
+            document.getElementById('exam-final-score').innerHTML = `${finalScore}<span class="text-2xl text-slate-400 font-medium">分</span>`;
+            
+            const adviceList = document.getElementById('exam-advice-list');
+            adviceList.innerHTML = ''; // 清空
+            
+            if (totalWrong === 0) {
+                adviceList.innerHTML = '<li class="text-green-600 flex gap-2"><i class="fa-solid fa-star mt-1"></i>太完美了！你已經完全掌握了比例式的計算技巧！</li>';
+            } else {
+                if (examConfig.stats.easy.wrong > 0) {
+                    adviceList.innerHTML += `<li class="flex gap-2"><i class="fa-solid fa-circle-exclamation text-amber-500 mt-1"></i><b>簡單題型：</b> 錯了 ${examConfig.stats.easy.wrong} 題。建議回頭複習基本的「內項相乘 = 外項相乘」概念。</li>`;
+                }
+                if (examConfig.stats.medium.wrong > 0) {
+                    adviceList.innerHTML += `<li class="flex gap-2"><i class="fa-solid fa-circle-exclamation text-amber-500 mt-1"></i><b>中等題型：</b> 錯了 ${examConfig.stats.medium.wrong} 題。計算括號展開（分配律）時要注意正負號的變化。</li>`;
+                }
+                if (examConfig.stats.hard.wrong > 0) {
+                    adviceList.innerHTML += `<li class="flex gap-2"><i class="fa-solid fa-circle-exclamation text-amber-500 mt-1"></i><b>困難題型：</b> 錯了 ${examConfig.stats.hard.wrong} 題。雙邊展開容易粗心，建議開啟白板把式子寫下來一步步解。</li>`;
+                }
+            }
+        }
+
+        function backToPractice() {
+            appMode = 'practice';
+            document.getElementById('exam-result-view').classList.add('hidden', 'd-none');
+            document.getElementById('exam-result-view').classList.remove('flex');
+            document.getElementById('exam-header').classList.add('hidden', 'd-none');
+            document.getElementById('exam-header').classList.remove('flex');
+            
+            document.getElementById('practice-header').classList.remove('hidden', 'd-none');
+            document.getElementById('main-quiz-view').classList.remove('hidden', 'd-none');
+            
+            currentLevel = 'easy';
+            setLevel('easy'); // 這會重置 UI 並呼叫 generateQuestion
+        }
+        
+    </script>
+</body>
+</html>
